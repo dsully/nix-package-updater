@@ -33,6 +33,7 @@ The flake uses crane with a separated `buildDepsOnly`/`buildPackage` strategy fo
 ### Module Structure
 
 - **`main.rs`** — Entry point, CLI parsing (clap), config loading (figment), package discovery, one thread per package for version checks, rayon for builds, progress bars with indicatif. Installs the ring rustls provider (reqwest uses `rustls-no-provider`)
+- **`top.rs`** — `nix-top` binary: largest store paths, the GC roots keeping them and their referrers, rendered with rich_rust. Whole-store runs read `/nix/var/nix/db/db.sqlite` read-only and compute closure sizes and dead paths themselves; roots, `--why` and DB failures use `nix path-info`. rich_rust ignores `no_wrap` when shrinking columns, so no_wrap columns also get `min_width`
 - **`package.rs`** — `Package` struct (name, path, kind, homepage, version, hash, AST, results) and `Package::discover()` which walks directories to find .nix files
 - **`nix/ast.rs`** — AST manipulation using rnix. `Ast` wraps parsed Nix code; key methods: `get()`, `set()`, `platforms()`, `update_git()`, `update_vendor()`
 - **`nix/builder.rs`** — Builds packages with `nix build`, writes logs to `build-results/`, pushes to cachix

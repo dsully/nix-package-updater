@@ -16,6 +16,10 @@ path = "src/add.rs"
 name = "nix-cache-push"
 path = "src/push.rs"
 
+[[bin]]
+name = "nix-top"
+path = "src/top.rs"
+
 [dependencies]
 base64 = "0.23"
 clap = { version = "4.6", features = ["color", "derive"] }
@@ -30,10 +34,13 @@ itertools = "0.15"
 md-5 = "0.11"
 nix-archive = "0.6"
 rayon = "1.12"
+regex = "1.13.2"
+rich_rust = "0.2.4"
 rnix = "0.15"
 rootcause = "0.13"
 rootcause-backtrace = "0.13"
 rootcause-tracing = "0.13"
+rusqlite = { version = "0.43.0", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 semver = "1"
 serde = { version = "1.0", features = ["derive"] }

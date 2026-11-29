@@ -29,6 +29,8 @@
         src = craneLib.cleanCargoSource ./.;
         strictDeps = true;
         pname = "nix-package-updater";
+        nativeBuildInputs = [pkgs.pkg-config];
+        buildInputs = [pkgs.sqlite];
       };
 
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
