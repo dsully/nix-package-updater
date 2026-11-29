@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use colored::{ColoredString, Colorize};
-use git_url_parse::GitUrl;
 use rnix::{Parse, Root};
 use rootcause::Result;
 use strum::Display;
@@ -27,7 +26,7 @@ pub struct Package {
     pub name: String,
     pub path: PathBuf,
     pub kind: PackageKind,
-    pub homepage: GitUrl,
+    pub homepage: gix_url::Url,
     pub ast: Parse<Root>,
 
     pub version: String,
@@ -93,7 +92,7 @@ impl Package {
                 continue;
             };
 
-            let Ok(homepage) = GitUrl::parse(&homepage_str) else {
+            let Ok(homepage) = gix_url::parse(homepage_str.as_str()) else {
                 debug!(package = %pname, url = %homepage_str, "Skipping: invalid homepage URL");
                 continue;
             };

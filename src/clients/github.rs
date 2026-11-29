@@ -2,8 +2,7 @@ use std::sync::OnceLock;
 
 use figment::Figment;
 use figment::providers::{Format, Toml};
-use git_url_parse::GitUrl;
-use git_url_parse::types::provider::GenericProvider;
+use gix_url::Url;
 use octocrab::Octocrab;
 use reqwest::header::{ACCEPT, ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH};
 use rootcause::{Result, report};
@@ -69,10 +68,20 @@ impl GitHubClient {
         })
     }
 
-    fn owner_and_repo_from_url(url: &GitUrl) -> Result<(String, String)> {
-        let provider: GenericProvider = url.provider_info()?;
+    /// `owner/repo` from a repository URL's path.
+    pub fn repo_path(url: &Url) -> String {
+        let path = String::from_utf8_lossy(&url.path);
+        let path = path.trim_matches('/');
+        path.strip_suffix(".git").unwrap_or(path).to_string()
+    }
 
-        Ok((provider.owner().clone(), provider.repo().clone()))
+    fn owner_and_repo_from_url(url: &Url) -> Result<(String, String)> {
+        let path = Self::repo_path(url);
+
+        match path.split_once('/') {
+            Some((owner, repo)) if !owner.is_empty() && !repo.is_empty() && !repo.contains('/') => Ok((owner.to_string(), repo.to_string())),
+            _ => Err(report!("No owner/repo in URL: {url}")),
+        }
     }
 
     /// GET `route`, revalidating the body cached under `key` with `If-None-Match`. 404 and 409 (empty repository) are `None`.
@@ -109,7 +118,7 @@ impl GitHubClient {
         }
     }
 
-    pub fn latest_release(&self, url: &GitUrl) -> Result<Option<String>> {
+    pub fn latest_release(&self, url: &Url) -> Result<Option<String>> {
         let (owner, repo) = Self::owner_and_repo_from_url(url)?;
 
         self.runtime.block_on(async {
@@ -123,7 +132,7 @@ impl GitHubClient {
     }
 
     /// Download a release asset through the API, which also works for private repositories.
-    pub fn release_asset(&self, url: &GitUrl, tag: &str, name: &str) -> Result<Option<Vec<u8>>> {
+    pub fn release_asset(&self, url: &Url, tag: &str, name: &str) -> Result<Option<Vec<u8>>> {
         let (owner, repo) = Self::owner_and_repo_from_url(url)?;
 
         let release = self.runtime.block_on(self.client.repos(owner, repo).releases().get_by_tag(tag))?;
@@ -147,7 +156,7 @@ impl GitHubClient {
     }
 
     #[allow(dead_code)]
-    pub fn latest_tag(&self, url: &GitUrl) -> Result<Option<(String, String)>> {
+    pub fn latest_tag(&self, url: &Url) -> Result<Option<(String, String)>> {
         let (owner, repo) = Self::owner_and_repo_from_url(url)?;
 
         self.runtime.block_on(async {
@@ -163,7 +172,7 @@ impl GitHubClient {
         })
     }
 
-    pub fn latest_commit(&self, url: &GitUrl) -> Result<Option<String>> {
+    pub fn latest_commit(&self, url: &Url) -> Result<Option<String>> {
         let (owner, repo) = Self::owner_and_repo_from_url(url)?;
 
         // `HEAD` resolves to the default branch; the sha media type returns only the commit id.
@@ -178,7 +187,7 @@ impl GitHubClient {
     }
 
     /// Get version from Cargo.toml at a specific commit
-    pub fn cargo_version(&self, url: &GitUrl, commit: &str) -> Result<Option<String>> {
+    pub fn cargo_version(&self, url: &Url, commit: &str) -> Result<Option<String>> {
         let (owner, repo) = Self::owner_and_repo_from_url(url)?;
 
         let route = format!("/repos/{owner}/{repo}/contents/Cargo.toml?ref={commit}");
@@ -200,7 +209,7 @@ mod tests {
     use figment::Figment;
     use figment::providers::{Format, Toml};
 
-    use super::CargoToml;
+    use super::{CargoToml, GitHubClient};
 
     #[test]
     fn parses_package_version_from_cargo_toml() {
@@ -209,5 +218,15 @@ mod tests {
         let parsed: CargoToml = Figment::from(Toml::string(manifest)).extract().unwrap();
 
         assert_eq!(parsed.package.version, "1.2.3");
+    }
+
+    #[test]
+    fn owner_and_repo_from_homepage() {
+        for url in ["https://github.com/owner/repo", "https://github.com/owner/repo/", "https://github.com/owner/repo.git"] {
+            let parsed = gix_url::parse(url).unwrap();
+            assert_eq!(GitHubClient::owner_and_repo_from_url(&parsed).unwrap(), ("owner".into(), "repo".into()));
+        }
+        assert_eq!(gix_url::parse("https://github.com/owner/repo").unwrap().to_string(), "https://github.com/owner/repo");
+        assert!(GitHubClient::owner_and_repo_from_url(&gix_url::parse("https://example.com/owner").unwrap()).is_err());
     }
 }

@@ -131,7 +131,7 @@ impl Updater for GitHubRelease {
         }
 
         let url_template = ast.get("url").filter(|url| url.contains("${source."));
-        let repo_path = package.homepage.path();
+        let repo_path = GitHubClient::repo_path(&package.homepage);
 
         let targets: Vec<(&String, String)> = platform_blocks
             .iter()

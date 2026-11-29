@@ -2,7 +2,6 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use git_url_parse::GitUrl;
 use indicatif::ProgressBar;
 use rootcause::{Result, bail, report};
 
@@ -75,7 +74,7 @@ impl Updater for NpmUpdater {
             }
 
             // Use the specific commit hash to get the exact package-lock.json
-            let package_lock_url = format!("https://raw.githubusercontent.com/{}/{}/package-lock.json", package.homepage.path(), latest_commit);
+            let package_lock_url = format!("https://raw.githubusercontent.com/{}/{}/package-lock.json", GitHubClient::repo_path(&package.homepage), latest_commit);
 
             let Some(package_lock_content) = self.npm_client.download_package_lock(&package_lock_url)? else {
                 package.result.failed("Could not download package-lock.json from repository");
@@ -159,13 +158,13 @@ fn references_package_lock(content: &str) -> bool {
 }
 
 /// The npm package name of an `npmjs.com/package/<name>` homepage.
-fn registry_package_name(homepage: &GitUrl) -> Option<&str> {
+fn registry_package_name(homepage: &gix_url::Url) -> Option<&str> {
     if !matches!(homepage.host()?, "www.npmjs.com" | "npmjs.com") {
         return None;
     }
 
-    homepage
-        .path()
+    std::str::from_utf8(&homepage.path)
+        .ok()?
         .strip_prefix("/package/")
         .map(|name| name.trim_end_matches('/'))
         .filter(|name| !name.is_empty())
@@ -207,12 +206,11 @@ fn save_package_lock(nix_path: &Path, content: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use git_url_parse::GitUrl;
 
     use super::{npm_package_is_current, registry_package_name};
 
     fn registry_name(url: &str) -> Option<String> {
-        registry_package_name(&GitUrl::parse(url).unwrap()).map(str::to_string)
+        registry_package_name(&gix_url::parse(url).unwrap()).map(str::to_string)
     }
 
     #[test]
