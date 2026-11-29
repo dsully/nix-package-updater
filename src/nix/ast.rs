@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
-use std::process::Command;
 
 use indicatif::ProgressBar;
 use rnix::{Parse, Root, SyntaxKind, SyntaxNode};
 use rootcause::{Result, bail};
 use tracing::info;
 
+use crate::nix::builder::nix_build;
 use crate::package::Package;
 
 #[derive(Debug)]
@@ -353,22 +353,20 @@ impl Ast {
         // Write out the current content so "nix build" can work with the latest changes
         fs::write(&package.path, self.content())?;
 
-        let output = Command::new("nix").args(["build", &format!(".#{}", package.name), "--no-link"]).output()?;
+        let (status, log) = nix_build(package, &format!("Building {hash_type}Hash"), pb)?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        if !status.success()
+            && let Some(new_hash) = log.lines().find_map(|l| Some(l.trim().split_once("got:")?.1.trim().to_string()))
+        {
+            let attr_name = format!("{hash_type}Hash");
 
-            if let Some(new_hash) = stderr.lines().find_map(|l| Some(l.trim().split_once("got:")?.1.trim().to_string())) {
-                let attr_name = format!("{hash_type}Hash");
-
-                if let Some(old_hash) = self.get(&attr_name) {
-                    self.set(&attr_name, &old_hash, &new_hash)?;
-                    return Ok(());
-                }
-
-                // Handle case where hash is empty or doesn't exist
-                self.set(&attr_name, "", &new_hash)?;
+            if let Some(old_hash) = self.get(&attr_name) {
+                self.set(&attr_name, &old_hash, &new_hash)?;
+                return Ok(());
             }
+
+            // Handle case where hash is empty or doesn't exist
+            self.set(&attr_name, "", &new_hash)?;
         }
 
         Ok(())

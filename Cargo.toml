@@ -21,6 +21,7 @@ base64 = "0.23"
 clap = { version = "4.6", features = ["color", "derive"] }
 clap_complete = "4.6"
 colored = "3"
+console = "0.16"
 etcetera = "0.11.0"
 figment = { version = "0.10.19", features = ["env", "toml"] }
 git-url-parse = "0.6.0"
