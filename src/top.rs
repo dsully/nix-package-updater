@@ -33,7 +33,7 @@ static HASHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/nix/store/[0-9a-
 static GENERATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?P<profile>.+)-\d+-link$").expect("valid regex"));
 static PROCESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\{libproc|^/proc)/(\d+)/").expect("valid regex"));
 static VERSION_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-[^a-zA-Z].*$").expect("valid regex"));
-static HOME: LazyLock<String> = LazyLock::new(|| std::env::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default());
+static HOME: LazyLock<String> = LazyLock::new(|| std::env::home_dir().map_or_else(String::new, |h| h.to_string_lossy().into_owned()));
 
 /// List the largest Nix store paths with the GC roots keeping them ('kept by', whole store only) and their direct referrers.
 #[derive(Parser, Debug)]
@@ -134,7 +134,7 @@ impl Keeper {
 
         if let Some(m) = GENERATION.captures(link) {
             let profile = PathBuf::from(&m["profile"]);
-            let base = profile.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let base = profile.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let name = profile_name(&base).unwrap_or(&base).to_owned();
             let pointer = if base == "system-manager" { PathBuf::from(SYSTEM_MANAGER_CURRENT) } else { profile };
             let current = pointer.is_symlink() && matches!((pointer.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b);
@@ -312,6 +312,16 @@ fn version(path: &str) -> String {
     rest.split('-').next().unwrap_or_default().to_owned()
 }
 
+/// The store name without its version segments, so `nurl-0.4.1-fish-completions` stays distinct from `nurl-0.4.1`.
+fn unversioned(path: &str) -> String {
+    let (package, rest) = split_name(path);
+    let rest = rest.strip_suffix(".drv").unwrap_or(&rest);
+
+    std::iter::once(package.as_str())
+        .chain(rest.split('-').filter(|s| s.starts_with(|c: char| c.is_ascii_alphabetic())))
+        .join("-")
+}
+
 fn parse(json: &[u8]) -> serde_json::Result<Vec<PathInfo>> {
     Ok(match serde_json::from_slice(json)? {
         PathInfoJson::List(infos) => infos.into_iter().filter(|i| !i.path.is_empty()).collect(),
@@ -459,7 +469,7 @@ fn referrers(infos: &[PathInfo], rows: &[TopRow<'_>]) -> Vec<Vec<String>> {
                 .filter_map(|m| by_ref.get(m))
                 .flatten()
                 .filter(|p| !r.members.contains(p))
-                .map(|p| pname(p))
+                .map(|p| unversioned(p))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect()
@@ -481,7 +491,7 @@ fn label(row: &TopRow<'_>, versions: &HashMap<String, HashSet<String>>, paths: b
         return concat(&[styled(&format!("{STORE}{digest}-"), "dim"), styled(name, "bold")]);
     }
 
-    let others = versions.get(&package).map_or(0, |v| v.iter().filter(|s| !s.is_empty()).count());
+    let others = versions.get(&unversioned(path)).map_or(0, |v| v.iter().filter(|s| !s.is_empty()).count());
     let suffix = if others > 1 { format!("  {others} versions") } else { String::new() };
 
     concat(&[styled(&package, "bold"), Text::new(" "), styled(&split_name(path).1, "dim"), styled(&suffix, "magenta")])
@@ -585,7 +595,7 @@ fn process_names(pids: &BTreeSet<u32>) -> Result<HashMap<u32, String>> {
         .lines()
         .filter_map(|line| {
             let (pid, comm) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
-            let base = Path::new(comm.trim()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let base = Path::new(comm.trim()).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let name = base.trim_start_matches('-').split(':').next().unwrap_or_default().to_owned();
             Some((pid.parse().ok()?, name))
         })
@@ -826,7 +836,7 @@ fn top_table(args: &Args, infos: &[PathInfo], keepers: Option<&Keepers<'_>>) -> 
     let versions: HashMap<String, HashSet<String>> = infos
         .iter()
         .filter(|i| Path::new(&i.path).extension().is_none_or(|e| e != "drv"))
-        .map(|i| (pname(&i.path), version(&i.path)))
+        .map(|i| (unversioned(&i.path), version(&i.path)))
         .into_grouping_map()
         .collect();
     let scope = if args.roots.is_empty() { "Nix store".to_owned() } else { args.roots.join(" ") };
@@ -940,6 +950,10 @@ mod tests {
         assert_eq!(pname("/nix/store/abc-hello-2.12.1.drv"), "hello");
         assert_eq!(version("/nix/store/abc-hello-2.12.1.drv"), "2.12.1");
         assert_eq!(version("/nix/store/abc-source"), "");
+        assert_eq!(unversioned("/nix/store/abc-nurl-0.4.1-fish-completions"), "nurl-fish-completions");
+        assert_eq!(unversioned("/nix/store/abc-ipmitool-1.8.19-unstable-2025-02-18-man"), "ipmitool-unstable-man");
+        assert_eq!(unversioned("/nix/store/abc-etc-100-nix-darwin.conf"), "etc-nix-darwin.conf");
+        assert_eq!(unversioned("/nix/store/abc-hello-2.12.1.drv"), "hello");
     }
 
     #[test]
