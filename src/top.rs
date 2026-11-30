@@ -174,6 +174,16 @@ impl Keeper {
         (rank, self.to_string())
     }
 
+    const fn legend_kind(&self) -> u8 {
+        match self {
+            Self::Dead => 0,
+            Self::Current(_) => 1,
+            Self::Old(_) => 2,
+            Self::Process { .. } => 3,
+            Self::Direnv(_) | Self::Link(_) => 4,
+        }
+    }
+
     fn render(&self) -> Text {
         let spec = match self {
             Self::Dead => "red",
@@ -735,7 +745,8 @@ fn process_table(infos: &[PathInfo], keepers: &Keepers<'_>) -> Table {
     table
 }
 
-fn legend() -> Text {
+/// Explain only the kinds of keeper that appear in `shown`.
+fn legend(shown: &[Keeper]) -> Text {
     let samples = [
         (Keeper::Dead, "no GC root"),
         (Keeper::Current("system".to_owned()), "current generation"),
@@ -749,7 +760,11 @@ fn legend() -> Text {
         ),
         (Keeper::Link("~/link".to_owned()), "other GC root"),
     ];
-    let entries = samples.iter().map(|(k, d)| concat(&[k.render(), styled(&format!(" {d}"), "dim")])).collect_vec();
+    let entries = samples
+        .iter()
+        .filter(|(k, _)| shown.iter().any(|s| s.legend_kind() == k.legend_kind()))
+        .map(|(k, d)| concat(&[k.render(), styled(&format!(" {d}"), "dim")]))
+        .collect_vec();
 
     concat(&[styled("kept by  ", "dim"), styled("  ·  ", "dim").join(&entries)])
 }
@@ -829,8 +844,10 @@ fn load(args: &Args, err: &Console) -> Result<(Vec<PathInfo>, Option<GcState>)> 
     })
 }
 
-fn top_table(args: &Args, infos: &[PathInfo], keepers: Option<&Keepers<'_>>) -> Table {
+/// The table, and the keepers its 'kept by' column shows.
+fn top_table(args: &Args, infos: &[PathInfo], keepers: Option<&Keepers<'_>>) -> (Table, Vec<Keeper>) {
     let limit = (!args.verbose).then_some(MAX_LABELS);
+    let mut shown = Vec::new();
     let rows = top_rows(infos, args.count.get(), args.closure, args.group);
     let names = referrers(infos, &rows);
     let versions: HashMap<String, HashSet<String>> = infos
@@ -877,13 +894,14 @@ fn top_table(args: &Args, infos: &[PathInfo], keepers: Option<&Keepers<'_>>) -> 
                 .sorted_by_cached_key(Keeper::sort_key)
                 .collect_vec();
             cells.push(Cell::new(capped(&kept, Keeper::render, limit)));
+            shown.extend(kept.into_iter().take(limit.unwrap_or(usize::MAX)));
         }
 
         cells.push(Cell::new(capped(referrer, |n| Text::new(n.as_str()), limit)));
         table.add_row(Row::new(cells));
     }
 
-    table
+    (table, shown)
 }
 
 fn main() -> Result<ExitCode> {
@@ -905,11 +923,14 @@ fn main() -> Result<ExitCode> {
     };
     let keepers = gc.as_ref().map(|gc| kept_by(&infos, gc));
 
-    console.print_renderable(&top_table(&args, &infos, keepers.as_ref()));
+    let (table, shown) = top_table(&args, &infos, keepers.as_ref());
+    console.print_renderable(&table);
 
     let Some(keepers) = keepers else { return Ok(ExitCode::SUCCESS) };
 
-    console.print_text(&legend());
+    if !shown.is_empty() {
+        console.print_text(&legend(&shown));
+    }
 
     let (freed, holders) = reclaimable(&infos, &keepers);
 
@@ -995,6 +1016,13 @@ mod tests {
         );
         assert_eq!(zsh.collapsed().to_string(), "zsh");
         assert_eq!(zsh.sort_key(), (5, "zsh 42".to_owned()));
+    }
+
+    #[test]
+    fn legend_lists_only_shown_kinds() {
+        let shown = [Keeper::Current("home".to_owned()), Keeper::Direnv("app".to_owned())];
+
+        assert_eq!(legend(&shown).plain(), "kept by  system current generation  ·  ~/link other GC root");
     }
 
     #[test]
