@@ -1,6 +1,6 @@
 [package]
 name = "nix-package-updater"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 homepage = "https://github.com/dsully/nix-package-updater"
 
